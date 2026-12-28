@@ -52,15 +52,18 @@ async function callGemini({ model, kind, instruction, brief, timeoutMs }) {
   });
   if (!response.ok) {
     const detail = await response.json().catch(() => null);
-    throw Object.assign(new Error(`Gemini HTTP ${response.status} (${model}): ${detail?.error?.status || ""} ${String(detail?.error?.message || "").slice(0, 200)}`), { status: response.status });
+    throw Object.assign(new Error(`Gemini HTTP ${response.status} (${model}): ${detail?.error?.status || ""} ${String(detail?.error?.message || "").slice(0, 200)}`), { status: response.status, model, reason: detail?.error?.status || "", providerMessage: String(detail?.error?.message || "") });
   }
   const data = await response.json();
   const raw = data.candidates?.[0]?.content?.parts?.filter(part => !part.thought).map(part => part.text).join("") || "";
-  if (!raw) throw new Error(`Gemini returned no text from ${model} (finishReason ${data.candidates?.[0]?.finishReason || data.promptFeedback?.blockReason || "unknown"})`);
+  if (!raw) {
+    const why = data.candidates?.[0]?.finishReason || data.promptFeedback?.blockReason || "unknown";
+    throw Object.assign(new Error(`Gemini returned no text from ${model} (finishReason ${why})`), { model, empty: why });
+  }
   try {
     return JSON.parse(raw.replace(/^```(?:json)?\s*|\s*```$/g, ""));
   } catch {
-    throw new Error(`Gemini returned text from ${model} that is not valid JSON`);
+    throw Object.assign(new Error(`Gemini returned text from ${model} that is not valid JSON`), { model, badFormat: true });
   }
 }
 
@@ -69,18 +72,20 @@ export async function requestGemini({ kind, instruction, brief }) {
   const deadline = Date.now() + TOTAL_BUDGET_MS;
   let lastError;
   let busyError;
+  const failures = [];
   for (const model of geminiModels()) {
     for (let attempt = 1; attempt <= 2; attempt++) {
       const remaining = deadline - Date.now();
-      if (remaining < 3000) throw busyError || lastError || new Error("Gemini request budget ran out");
+      if (remaining < 3000) throw busyError || lastError || Object.assign(new Error("Gemini request budget ran out"), { status: 504, timedOut: true });
       try {
         const output = await callGemini({ model, kind, instruction, brief, timeoutMs: Math.min(model === geminiModel() ? 10000 : 20000, remaining) });
         if (model !== geminiModel() || attempt > 1) console.log(`Gemini ${kind} succeeded with ${model} on attempt ${attempt}`);
         return output;
       } catch (error) {
-        lastError = error.name === "TimeoutError" ? Object.assign(new Error(`Gemini request to ${model} timed out`), { status: 504 }) : error;
+        lastError = error.name === "TimeoutError" ? Object.assign(new Error(`Gemini request to ${model} timed out`), { status: 504, model, timedOut: true }) : error;
         const retryable = RETRYABLE.has(lastError.status);
-        if ([429, 503, 504].includes(lastError.status)) busyError = lastError;
+        failures.push({ model, status: lastError.status });
+        if ([429, 503, 504].includes(lastError.status) && !busyError) busyError = lastError;
         console.warn(`Gemini ${kind} attempt ${attempt} with ${model} failed:`, lastError.message);
         if (!retryable) break;
         if (attempt === 1) await sleep(Math.min(1500, Math.max(0, deadline - Date.now() - 3000)));
@@ -88,5 +93,5 @@ export async function requestGemini({ kind, instruction, brief }) {
     }
   }
   // If the main model was only busy, report that rather than a backup model's own error.
-  throw busyError || lastError;
+  throw Object.assign(busyError || lastError, { models: [...new Set(failures.map(item => item.model))], missing: [...new Set(failures.filter(item => item.status === 404).map(item => item.model))] });
 }
