@@ -39,7 +39,7 @@ Open the Vite URL, enter your access key once per browser session, and create a 
 | `AI_MODE` | `gemini` |
 | `GEMINI_API_KEY` | Your Gemini key |
 | `GEMINI_MODEL` | Text model ID enabled for your Gemini project, for example `gemini-2.5-flash` |
-| `GEMINI_FALLBACK_MODEL` | Optional backup model used when the main one is busy. Defaults to `gemini-2.5-flash-lite`; set it to an empty value to turn the backup off |
+| `GEMINI_FALLBACK_MODEL` | Optional backup model used when the main one is busy. Defaults to `gemini-3.5-flash-lite`; set it to an empty value to turn the backup off |
 
 Visit the Render URL with `/api/health` appended. Expect HTTP 200 and JSON with `status: "ok"` and the provider name.
 
