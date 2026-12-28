@@ -122,11 +122,24 @@ app.use((error, _req, res, _next) => {
   res.status(500).json({ message: "The server could not complete this request." });
 });
 
-try {
-  await mongoose.connect(MONGODB_URI, { serverSelectionTimeoutMS: 10000 });
-  await Promise.all([Performance.init(), Decision.init()]);
-  app.listen(PORT, () => console.log(`CerealBox API listening on port ${PORT} with MongoDB`));
-} catch (error) {
-  console.error("MongoDB startup failed:", error.name, error.code || "");
+const server = app.listen(PORT, "0.0.0.0", () => console.log(`CerealBox API listening on port ${PORT}; connecting to MongoDB...`));
+server.on("error", error => {
+  console.error("HTTP server failed to start:", error.code || error.name);
   process.exit(1);
+});
+
+mongoose.connection.on("connected", () => console.log("MongoDB connected"));
+mongoose.connection.on("disconnected", () => console.warn("MongoDB disconnected"));
+
+async function connectDatabase(attempt = 1) {
+  try {
+    await mongoose.connect(MONGODB_URI, { serverSelectionTimeoutMS: 10000 });
+    await Promise.all([Performance.init(), Decision.init()]);
+    console.log("MongoDB ready: indexes checked");
+  } catch (error) {
+    console.error(`MongoDB connection attempt ${attempt} failed:`, error.name, error.code || "", error.reason?.type || "");
+    await mongoose.disconnect().catch(() => {});
+    setTimeout(() => connectDatabase(attempt + 1), Math.min(30000, 5000 * attempt));
+  }
 }
+connectDatabase();
