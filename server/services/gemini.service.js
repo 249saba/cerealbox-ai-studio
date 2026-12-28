@@ -25,14 +25,25 @@ const schemas = {
 };
 
 export function geminiModel() {
-  return String(process.env.GEMINI_MODEL || "").trim().replace(/^models\//, "");
+  return cleanModel(process.env.GEMINI_MODEL);
 }
 
-export async function requestGemini({ kind, instruction, brief }) {
-  const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(geminiModel())}:generateContent`, {
+const cleanModel = value => String(value || "").trim().replace(/^models\//, "");
+const RETRYABLE = new Set([429, 500, 502, 503, 504]);
+const TOTAL_BUDGET_MS = 34000;
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+function geminiModels() {
+  const primary = geminiModel();
+  const fallback = cleanModel(process.env.GEMINI_FALLBACK_MODEL ?? "gemini-2.5-flash-lite");
+  return fallback && fallback !== primary ? [primary, fallback] : [primary];
+}
+
+async function callGemini({ model, kind, instruction, brief, timeoutMs }) {
+  const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
     method: "POST",
     headers: { "Content-Type": "application/json", "x-goog-api-key": String(process.env.GEMINI_API_KEY || "").trim() },
-    signal: AbortSignal.timeout(35000),
+    signal: AbortSignal.timeout(timeoutMs),
     body: JSON.stringify({
       systemInstruction: { parts: [{ text: instruction }] },
       contents: [{ role: "user", parts: [{ text: JSON.stringify(brief) }] }],
@@ -41,14 +52,38 @@ export async function requestGemini({ kind, instruction, brief }) {
   });
   if (!response.ok) {
     const detail = await response.json().catch(() => null);
-    throw Object.assign(new Error(`Gemini HTTP ${response.status}: ${detail?.error?.status || ""} ${String(detail?.error?.message || "").slice(0, 200)}`), { status: response.status });
+    throw Object.assign(new Error(`Gemini HTTP ${response.status} (${model}): ${detail?.error?.status || ""} ${String(detail?.error?.message || "").slice(0, 200)}`), { status: response.status });
   }
   const data = await response.json();
   const raw = data.candidates?.[0]?.content?.parts?.filter(part => !part.thought).map(part => part.text).join("") || "";
-  if (!raw) throw new Error(`Gemini returned no text (finishReason ${data.candidates?.[0]?.finishReason || data.promptFeedback?.blockReason || "unknown"})`);
+  if (!raw) throw new Error(`Gemini returned no text from ${model} (finishReason ${data.candidates?.[0]?.finishReason || data.promptFeedback?.blockReason || "unknown"})`);
   try {
     return JSON.parse(raw.replace(/^```(?:json)?\s*|\s*```$/g, ""));
   } catch {
-    throw new Error("Gemini returned text that is not valid JSON");
+    throw new Error(`Gemini returned text from ${model} that is not valid JSON`);
   }
+}
+
+// Retries busy or rate-limited responses with backoff, then tries the backup model.
+export async function requestGemini({ kind, instruction, brief }) {
+  const deadline = Date.now() + TOTAL_BUDGET_MS;
+  let lastError;
+  for (const model of geminiModels()) {
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      const remaining = deadline - Date.now();
+      if (remaining < 3000) throw lastError || new Error("Gemini request budget ran out");
+      try {
+        const output = await callGemini({ model, kind, instruction, brief, timeoutMs: Math.min(20000, remaining) });
+        if (model !== geminiModel() || attempt > 1) console.log(`Gemini ${kind} succeeded with ${model} on attempt ${attempt}`);
+        return output;
+      } catch (error) {
+        lastError = error.name === "TimeoutError" ? Object.assign(new Error(`Gemini request to ${model} timed out`), { status: 504 }) : error;
+        const retryable = RETRYABLE.has(lastError.status);
+        console.warn(`Gemini ${kind} attempt ${attempt} with ${model} failed:`, lastError.message);
+        if (!retryable) break;
+        if (attempt === 1) await sleep(Math.min(1500, Math.max(0, deadline - Date.now() - 3000)));
+      }
+    }
+  }
+  throw lastError;
 }

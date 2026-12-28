@@ -51,7 +51,8 @@ export function createAiRoutes() {
         await Campaign.updateOne({ _id: campaignId }, { $set: kind === "ideas" ? { ideas: result.ideas } : { copy: result, script: [] } });
         return res.json(result);
       } catch (error) {
-        console.error("AI generation failed:", mode, kind, error.name === "TimeoutError" ? "request timed out" : error.message);
+        console.error("AI generation failed:", mode, kind, error.message);
+        if ([429, 503, 504].includes(error.status)) return res.status(503).json({ message: "The AI provider is busy right now. Wait a minute and try again." });
         return res.status(502).json({ message: "The AI provider could not return a usable draft. Check the provider configuration or retry." });
       }
     });
