@@ -2,7 +2,7 @@ import { Router } from "express";
 import OpenAI from "openai";
 import mongoose from "mongoose";
 import { Campaign } from "../models.js";
-import { requestGemini } from "../services/gemini.service.js";
+import { requestGemini, geminiModel } from "../services/gemini.service.js";
 
 const text = value => typeof value === "string" && Boolean(value.trim());
 const allText = (object, keys) => object && keys.every(key => text(object[key]));
@@ -17,7 +17,7 @@ export function createAiRoutes() {
   if (AI_MODE === "openai" && !OPENAI_API_KEY) throw new Error("Set OPENAI_API_KEY to use OpenAI.");
   const mode = AI_MODE || "gemini";
   if (!["gemini", "openai"].includes(mode)) throw new Error("AI_MODE must be gemini or openai.");
-  if (mode === "gemini" && (!GEMINI_API_KEY || !GEMINI_MODEL)) throw new Error("Set GEMINI_API_KEY and GEMINI_MODEL to use Gemini.");
+  if (mode === "gemini" && (!GEMINI_API_KEY?.trim() || !geminiModel())) throw new Error("Set GEMINI_API_KEY and GEMINI_MODEL to use Gemini.");
   const openai = mode === "openai" ? new OpenAI({ apiKey: OPENAI_API_KEY, timeout: 25000, maxRetries: 0 }) : null;
   const router = Router();
 
@@ -35,7 +35,7 @@ export function createAiRoutes() {
         if (!campaign) return res.status(404).json({ message: "Campaign not found." });
         Object.assign(brief, { campaignName: campaign.name, audience: campaign.audience, offer: campaign.offer, concept: campaign.concept });
         let output;
-        if (mode === "gemini") output = await requestGemini({ instruction, brief });
+        if (mode === "gemini") output = await requestGemini({ kind, instruction, brief });
         else {
           const result = await openai.chat.completions.create({
             model: OPENAI_MODEL || "gpt-4.1-mini", response_format: { type: "json_object" },
@@ -46,12 +46,12 @@ export function createAiRoutes() {
         const valid = kind === "ideas"
           ? Array.isArray(output?.ideas) && output.ideas.length === 5 && output.ideas.every(idea => allText(idea, ideaKeys))
           : allText(output, ["primaryText", "headline", "cta"]) && Array.isArray(output.variations) && output.variations.length === 3 && output.variations.every(text);
-        if (!valid) throw new Error("Invalid provider output");
+        if (!valid) throw new Error(`Provider output did not match the ${kind} format`);
         const result = { ...output, mode };
         await Campaign.updateOne({ _id: campaignId }, { $set: kind === "ideas" ? { ideas: result.ideas } : { copy: result, script: [] } });
         return res.json(result);
       } catch (error) {
-        console.error("AI generation failed", mode, error.name, error.status || "");
+        console.error("AI generation failed:", mode, kind, error.name === "TimeoutError" ? "request timed out" : error.message);
         return res.status(502).json({ message: "The AI provider could not return a usable draft. Check the provider configuration or retry." });
       }
     });
