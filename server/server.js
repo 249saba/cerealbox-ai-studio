@@ -5,7 +5,7 @@ import mongoose from "mongoose";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { createAiRoutes } from "./routes/ai.route.js";
 import { Campaign, Performance, Decision } from "./models.js";
-import { recommendations } from "../shared/analytics.mjs";
+import { recommendations } from "../client/src/analytics.mjs";
 
 const { MONGODB_URI, WORKSPACE_ACCESS_KEY, PORT = 5000 } = process.env;
 const CLIENT_ORIGIN = process.env.CLIENT_ORIGIN || process.env.FRONTEND_URL;

@@ -25,7 +25,7 @@ Open the Vite URL, enter your access key once per browser session, and create a 
 ## MongoDB Atlas and Render
 
 1. Create an Atlas cluster and database user with read/write access to the studio database. Copy the Node.js connection string and set its database name to `cerealbox_studio`. URL-encode special characters in the database password.
-2. Push the contents of `cerealbox-ai-studio` to GitHub. The repo root must contain `client/`, `server/`, and `shared/`.
+2. Push the contents of `cerealbox-ai-studio` to GitHub. The repo root must contain `client/` and `server/`. The server reads the shared analytics code from `client/src/analytics.mjs`.
 3. Connect that repo to a Render Node Web Service. Use the repo root, build command `npm ci --prefix server`, start command `npm start --prefix server`, and health check path `/api/health`.
 4. In Atlas Network Access, add the Render service's outbound IP ranges. For local development against Atlas, also allow your current public IP. See [Atlas connection prerequisites](https://www.mongodb.com/docs/atlas/connect-to-database-deployment/) and [Render outbound IPs](https://render.com/docs/outbound-ip-addresses).
 5. Add the environment variables below in Render. Set the workspace access key to a generated secret of at least 24 characters. The same key is used when signing in. This app uses one shared workspace. Anyone holding the key can see and modify its contents.
@@ -44,7 +44,7 @@ Visit the Render URL with `/api/health` appended. Expect HTTP 200 and JSON with 
 
 ## Vercel
 
-Keep **Root Directory** set to the repo root. The project's `vercel.json` contains the client build settings. Set only `VITE_API_BASE` to the Render service URL followed by `/api`, for example `https://cerealbox-ai-api.onrender.com/api` if that is where you deployed this version. Redeploy Vercel after changing it. Verify the Vercel URL matches Render's `CLIENT_ORIGIN`.
+Keep the Vercel project settings that already deploy this repo. For a new Vercel project, set Root Directory to `client` and the framework to Vite. The client build needs nothing outside the `client` folder. Set only `VITE_API_BASE` to the Render service URL followed by `/api`, for example `https://cerealbox-ai-api.onrender.com/api` if that is where you deployed this version. Redeploy Vercel after changing it. Verify the Vercel URL matches Render's `CLIENT_ORIGIN`.
 
 ## Verify persistence
 

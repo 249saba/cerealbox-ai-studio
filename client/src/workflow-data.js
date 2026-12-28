@@ -1,4 +1,4 @@
-export { metrics, recommendations } from "../../shared/analytics.mjs";
+export { metrics, recommendations } from "./analytics.mjs";
 
 export const workflow = {
   "Idea Generator": ["Campaign brief → five angles → select a concept", "LLM proposes distinct angles, hooks and formats.", "Creative lead checks originality, audience fit and evidence."],
