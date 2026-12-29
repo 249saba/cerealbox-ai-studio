@@ -4,7 +4,7 @@ import {
   Plus, RefreshCw, Save, Sparkles, Trash2, Video, X
 } from "lucide-react";
 import { apiRequest, fetchImageUrl } from "./api";
-import { FORMATS, download, drawPost, loadImage, previewScene, renderVideo, slug } from "./media";
+import { FORMATS, MUSIC, PALETTES, TEMPLATES, customPalette, download, drawPost, ensureFonts, loadImage, previewScene, renderVideo, slug, videoDuration } from "./media";
 
 const TYPE_LABELS = { post: "Post copy", image: "Image", video: "Short video" };
 const AI_TIMEOUT = 75000;
@@ -284,6 +284,7 @@ function ContentStudio({ project, config, accessKey, busy, onContent, onNotice }
   const types = project.brief.contentTypes;
   const [tab, setTab] = useState(types[0]);
   const [saving, setSaving] = useState("");
+  const [look, setLook] = useLook(project.id);
   const idea = ideas.find(item => item.id === activeId) || ideas[0];
   if (!idea) return null;
   const content = project.contents.find(item => item.ideaId === idea.id);
@@ -310,8 +311,8 @@ function ContentStudio({ project, config, accessKey, busy, onContent, onNotice }
         <div className="toolbar-right">{saving && <span className="saving"><span className="spinner" />{saving}</span>}<button className="button secondary" disabled={disabled} onClick={rewrite}><RefreshCw size={14} /> Rewrite</button></div>
       </div>
       {tab === "post" && <PostEditor key={`${idea.id}-${content.generatedAt}`} content={content} brief={project.brief} disabled={disabled} onSave={save} />}
-      {tab === "image" && <ImageEditor key={`${idea.id}-${content.generatedAt}`} content={content} brief={project.brief} config={config} accessKey={accessKey} disabled={disabled} onSave={save} onGenerate={makeImage} onNotice={onNotice} />}
-      {tab === "video" && <VideoEditor key={`${idea.id}-${content.generatedAt}`} content={content} brief={project.brief} idea={idea} accessKey={accessKey} disabled={disabled} onSave={save} onNotice={onNotice} />}
+      {tab === "image" && <ImageEditor key={`${idea.id}-${content.generatedAt}`} look={look} setLook={setLook} content={content} brief={project.brief} config={config} accessKey={accessKey} disabled={disabled} onSave={save} onGenerate={makeImage} onNotice={onNotice} />}
+      {tab === "video" && <VideoEditor key={`${idea.id}-${content.generatedAt}`} look={look} setLook={setLook} content={content} brief={project.brief} idea={idea} accessKey={accessKey} disabled={disabled} onSave={save} onNotice={onNotice} />}
     </>}
   </section>;
 }
@@ -359,16 +360,57 @@ function usePhoto(assetId, accessKey, onNotice) {
   return photo;
 }
 
-function ImageEditor({ content, brief, config, accessKey, disabled, onSave, onGenerate, onNotice }) {
+// The chosen template and colours are shared by the image and video, and remembered per project.
+function useLook(projectId) {
+  const storageKey = `cerealbox-look-${projectId}`;
+  const [look, setLookState] = useState(() => {
+    try { return { template: "bold", palette: "royal", color: "#4931be", ...JSON.parse(localStorage.getItem(storageKey) || "{}") }; }
+    catch { return { template: "bold", palette: "royal", color: "#4931be" }; }
+  });
+  const setLook = changes => setLookState(current => {
+    const next = { ...current, ...changes };
+    try { localStorage.setItem(storageKey, JSON.stringify(next)); } catch { /* storage full or blocked */ }
+    return next;
+  });
+  return [look, setLook];
+}
+
+const paletteOf = look => look.palette === "brand" ? customPalette(look.color) : PALETTES[look.palette] || PALETTES.royal;
+
+function useFontsReady() {
+  const [ready, setReady] = useState(false);
+  useEffect(() => { ensureFonts().then(() => setReady(true)); }, []);
+  return ready;
+}
+
+function LookPicker({ look, setLook }) {
+  return <>
+    <div className="field"><span>Design</span><div className="template-row">{Object.entries(TEMPLATES).map(([key, item]) =>
+      <button type="button" key={key} className={`template-chip ${look.template === key ? "on" : ""}`} aria-pressed={look.template === key} onClick={() => setLook({ template: key })}>
+        <span className={`template-thumb ${key}`} />{item.label}</button>)}</div></div>
+    <div className="field"><span>Colours</span><div className="swatch-row">
+      {Object.entries(PALETTES).map(([key, item]) => <button type="button" key={key} title={item.label} aria-label={item.label} aria-pressed={look.palette === key}
+        className={`swatch ${look.palette === key ? "on" : ""}`} style={{ background: `linear-gradient(135deg, ${item.from}, ${item.to})` }} onClick={() => setLook({ palette: key })} />)}
+      <label className={`swatch custom ${look.palette === "brand" ? "on" : ""}`} title="Your brand colour" style={{ background: look.color }}>
+        <input type="color" aria-label="Your brand colour" value={look.color} onChange={e => setLook({ palette: "brand", color: e.target.value })} /></label>
+    </div></div>
+  </>;
+}
+
+function ImageEditor({ look, setLook, content, brief, config, accessKey, disabled, onSave, onGenerate, onNotice }) {
   const defaultFormat = ["TikTok", "YouTube Shorts"].includes(brief.platform) ? "story" : brief.platform === "Instagram" ? "portrait" : "square";
   const [format, setFormat] = useState(defaultFormat);
-  const [color, setColor] = useState("#4931be");
   const [headline, setHeadline] = useState(content.imageHeadline);
   const [cta, setCta] = useState(content.cta);
   const [prompt, setPrompt] = useState(content.imagePrompt);
+  const [usePicture, setUsePicture] = useState(true);
+  const fontsReady = useFontsReady();
   const photo = usePhoto(content.imageAssetId, accessKey, onNotice);
   const canvas = useRef(null);
-  useEffect(() => { drawPost(canvas.current, { format, photo, color, brand: brief.brand, headline, cta }); }, [format, photo, color, headline, cta, brief.brand]);
+  const palette = paletteOf(look);
+  useEffect(() => {
+    drawPost(canvas.current, { format, template: look.template, palette, photo: usePicture ? photo : null, brand: brief.brand, headline, cta });
+  }, [format, look, photo, usePicture, headline, cta, brief.brand, fontsReady]);
   const changed = headline !== content.imageHeadline || prompt !== content.imagePrompt;
   const saveText = () => onSave({ imageHeadline: headline, imagePrompt: prompt });
   async function generate() {
@@ -377,17 +419,18 @@ function ImageEditor({ content, brief, config, accessKey, disabled, onSave, onGe
   }
   return <div className="generator-layout">
     <section className="panel tool-panel form-stack">
+      <LookPicker look={look} setLook={setLook} />
       <Field label="Size"><select value={format} onChange={e => setFormat(e.target.value)}>{Object.entries(FORMATS).map(([value, item]) => <option key={value} value={value}>{item.label}</option>)}</select></Field>
       <Field label="Headline on the image"><input value={headline} maxLength={90} onChange={e => setHeadline(e.target.value)} /></Field>
       <Field label="Button text"><input value={cta} maxLength={40} onChange={e => setCta(e.target.value)} /></Field>
-      {!photo && <Field label="Brand colour"><input type="color" value={color} onChange={e => setColor(e.target.value)} /></Field>}
-      <Field label="Picture description for the AI"><textarea rows="5" value={prompt} maxLength={2000} onChange={e => setPrompt(e.target.value)} /></Field>
+      {photo && <label className="review-control"><input type="checkbox" checked={usePicture} onChange={e => setUsePicture(e.target.checked)} />Use the AI picture in the design</label>}
+      <Field label="Picture description for the AI"><textarea rows="4" value={prompt} maxLength={2000} onChange={e => setPrompt(e.target.value)} /></Field>
       {config.imagesEnabled
         ? <button className="button primary" disabled={disabled || !prompt.trim() || !headline.trim()} onClick={generate}><Sparkles size={15} /> {photo ? "Create a new AI picture" : "Create AI picture"}</button>
-        : <p className="helper-note">AI pictures are off, so the studio designs the graphic with your brand colour. To turn them on, add GEMINI_IMAGE_MODEL in Render. Gemini charges for each picture.</p>}
+        : <p className="helper-note">AI pictures are off, so the design uses shapes and colours instead of a photo. To turn them on, add GEMINI_IMAGE_MODEL in Render. Gemini charges for each picture.</p>}
       <div className="action-row">
         <button className="button secondary" disabled={disabled || !changed || !headline.trim() || !prompt.trim()} onClick={saveText}><Save size={15} /> Save text</button>
-        <button className="button secondary" onClick={() => canvas.current.toBlob(blob => blob && download(`${slug(brief.brand)}-${format}.png`, blob), "image/png")}><Download size={15} /> Download PNG</button>
+        <button className="button primary" onClick={() => canvas.current.toBlob(blob => blob && download(`${slug(brief.brand)}-${look.template}-${format}.png`, blob), "image/png")}><Download size={15} /> Download PNG</button>
       </div>
       {content.imageModel && <small className="muted">Picture made with {content.imageModel}. Check it before posting.</small>}
     </section>
@@ -395,23 +438,26 @@ function ImageEditor({ content, brief, config, accessKey, disabled, onSave, onGe
   </div>;
 }
 
-function VideoEditor({ content, brief, idea, accessKey, disabled, onSave, onNotice }) {
+function VideoEditor({ look, setLook, content, brief, idea, accessKey, disabled, onSave, onNotice }) {
   const [scenes, setScenes] = useState(content.scenes);
   const [index, setIndex] = useState(0);
   const [captions, setCaptions] = useState(true);
-  const [color, setColor] = useState("#4931be");
+  const [endCard, setEndCard] = useState(true);
+  const [music, setMusic] = useState("upbeat");
+  const [transition, setTransition] = useState("slide");
   const [rendering, setRendering] = useState(false);
   const [video, setVideo] = useState(null);
+  const fontsReady = useFontsReady();
   const photo = usePhoto(content.imageAssetId, accessKey, onNotice);
   const canvas = useRef(null);
-  const total = scenes.reduce((sum, scene) => sum + (Number(scene.seconds) || 0), 0);
   const valid = scenes.length > 0 && scenes.every(scene => scene.title.trim() && scene.voiceover.trim() && Number.isInteger(scene.seconds) && scene.seconds >= 1 && scene.seconds <= 15);
+  const total = valid ? videoDuration(scenes, endCard) : scenes.reduce((sum, scene) => sum + (Number(scene.seconds) || 0), 0);
   const changed = JSON.stringify(scenes) !== JSON.stringify(content.scenes);
-  const options = { photo, color, brand: brief.brand, captions };
+  const options = { photo, palette: paletteOf(look), style: look.template, brand: brief.brand, cta: content.cta, captions, endCard, music, transition };
 
-  useEffect(() => { if (scenes[index]) previewScene(canvas.current, scenes, index, options); }, [scenes, index, photo, color, captions]);
+  useEffect(() => { if (scenes[index] && valid) previewScene(canvas.current, scenes, index, options); }, [scenes, index, photo, look, captions, fontsReady]);
   useEffect(() => () => { if (video) URL.revokeObjectURL(video.url); }, [video]);
-  useEffect(() => { setVideo(null); }, [scenes, photo, color, captions]);
+  useEffect(() => { setVideo(null); }, [scenes, photo, look, captions, endCard, music, transition]);
 
   const update = (i, field, value) => setScenes(current => current.map((scene, n) => n === i ? { ...scene, [field]: value } : scene));
   async function render() {
@@ -425,7 +471,14 @@ function VideoEditor({ content, brief, idea, accessKey, disabled, onSave, onNoti
 
   return <div className="generator-layout">
     <section className="panel tool-panel form-stack">
-      <div className="panel-heading"><div><h3>Video script</h3><p>{scenes.length} scenes · {total} seconds</p></div></div>
+      <LookPicker look={look} setLook={setLook} />
+      <div className="two-fields">
+        <Field label="Music"><select value={music} onChange={e => setMusic(e.target.value)}>{Object.entries(MUSIC).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></Field>
+        <Field label="Transitions"><select value={transition} onChange={e => setTransition(e.target.value)}><option value="slide">Slide</option><option value="zoom">Zoom</option><option value="fade">Fade</option></select></Field>
+      </div>
+      <label className="review-control"><input type="checkbox" checked={captions} onChange={e => setCaptions(e.target.checked)} />Show voiceover as captions</label>
+      <label className="review-control"><input type="checkbox" checked={endCard} onChange={e => setEndCard(e.target.checked)} />Finish with a brand end card</label>
+      <div className="panel-heading"><div><h3>Video script</h3><p>{scenes.length} scenes · {Math.round(total)} seconds in total</p></div></div>
       {scenes.map((scene, i) => <div className={`scene-editor ${i === index ? "current" : ""}`} key={i} onFocus={() => setIndex(i)}>
         <div className="scene-top"><input aria-label="Scene title" value={scene.title} maxLength={100} onChange={e => update(i, "title", e.target.value)} />
           <input aria-label="Seconds" type="number" min="1" max="15" value={scene.seconds} onChange={e => update(i, "seconds", Number(e.target.value))} /><span>sec</span>
@@ -435,20 +488,18 @@ function VideoEditor({ content, brief, idea, accessKey, disabled, onSave, onNoti
         <label><small>Shot (what the camera shows)</small><textarea rows="2" value={scene.visual} maxLength={600} onChange={e => update(i, "visual", e.target.value)} /></label>
       </div>)}
       {scenes.length < 8 && <button className="button secondary" onClick={() => setScenes([...scenes, { title: "New scene", seconds: 3, visual: "", voiceover: "", onScreenText: "" }])}><Plus size={14} /> Add scene</button>}
-      <label className="review-control"><input type="checkbox" checked={captions} onChange={e => setCaptions(e.target.checked)} />Show voiceover as captions</label>
-      {!photo && <Field label="Background colour"><input type="color" value={color} onChange={e => setColor(e.target.value)} /></Field>}
       <div className="action-row">
         <button className="button secondary" disabled={disabled || !changed || !valid} onClick={() => onSave({ scenes })}><Save size={15} /> Save script</button>
         <button className="button secondary" onClick={() => download(`${slug(brief.brand)}-video-script.txt`, script)}><Download size={15} /> Script</button>
       </div>
-      <button className="button primary" disabled={disabled || rendering || !valid} onClick={render}>{rendering ? <><span className="spinner" /> Recording {total}s video…</> : <><Video size={15} /> Make the video</>}</button>
+      <button className="button primary" disabled={disabled || rendering || !valid} onClick={render}>{rendering ? <><span className="spinner" /> Recording {Math.round(total)}s video…</> : <><Video size={15} /> Make the video</>}</button>
       {video && <button className="button secondary" onClick={() => download(`${slug(brief.brand)}-video.webm`, video.blob)}><Download size={15} /> Download video (WebM)</button>}
-      <small className="muted">{photo ? "The video uses your AI picture as its background." : "Create an AI picture on the Image tab to use it as the video background."} The video is silent: record the voiceover over it, or use the script to film.</small>
+      <small className="muted">{photo ? "The video uses your AI picture as its background." : "Create an AI picture on the Image tab to use it as the video background."} Music is made in your browser, so there are no licence worries. Add your voiceover in any video app.</small>
     </section>
     <div className="media-preview video-preview">
       <canvas ref={canvas} aria-label="Video frame preview" hidden={Boolean(video)} />
-      {video && <video controls playsInline autoPlay muted src={video.url} />}
-      <div className="scene-dots">{scenes.map((scene, i) => <button key={i} className={i === index ? "active" : ""} aria-label={`Preview scene ${i + 1}`} onClick={() => setIndex(i)}>{i + 1}</button>)}</div>
+      {video && <video controls playsInline autoPlay src={video.url} />}
+      <div className="scene-dots">{scenes.map((scene, i) => <button key={i} className={i === index ? "active" : ""} aria-label={`Preview scene ${i + 1}`} onClick={() => { setVideo(null); setIndex(i); }}>{i + 1}</button>)}</div>
     </div>
   </div>;
 }

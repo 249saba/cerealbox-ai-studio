@@ -113,3 +113,17 @@
 .idea-card.pickable{align-items:stretch}.idea-card.pickable .idea-hook{display:block}
 .media-preview canvas{max-height:62vh}.video-preview canvas,.video-preview video{max-height:56vh}
 .scene-editor label{display:grid;gap:3px}.scene-editor label small{font-size:9px;font-weight:700;color:#8a91a1;letter-spacing:.3px}
+.template-row{display:flex;flex-wrap:wrap;gap:8px}
+.template-chip{display:flex;flex-direction:column;align-items:center;gap:5px;border:1px solid #e5e8ef;background:#fff;border-radius:10px;padding:7px 8px 6px;font-size:10px;font-weight:700;color:#525b6b;min-width:64px}
+.template-chip.on{border-color:#edaa36;background:#fff8ea;color:#8a5b12;box-shadow:0 0 0 2px #edaa3633}
+.template-thumb{width:44px;height:44px;border-radius:7px;display:block;position:relative;overflow:hidden}
+.template-thumb.bold{background:linear-gradient(135deg,#4a2bc2,#9b3bdb)}.template-thumb.bold::after{content:"";position:absolute;left:6px;right:10px;bottom:9px;height:9px;background:#ffc145;border-radius:2px}
+.template-thumb.magazine{background:#fbf8f3;border:1px solid #eee}.template-thumb.magazine::before{content:"";position:absolute;inset:4px 4px 18px;border-radius:5px;background:linear-gradient(135deg,#ff5f6d,#ffc371)}.template-thumb.magazine::after{content:"";position:absolute;left:5px;width:24px;bottom:7px;height:5px;background:#1c1a24;border-radius:2px}
+.template-thumb.split{background:linear-gradient(135deg,#0b3d5c,#1fa2a6)}.template-thumb.split::after{content:"";position:absolute;width:26px;height:26px;border-radius:50%;right:-3px;top:9px;background:#ffd166}
+.template-thumb.minimal{background:#fff;border:2px solid #4a2bc2}.template-thumb.minimal::after{content:"";position:absolute;left:10px;right:10px;top:18px;height:6px;background:#17151f;border-radius:2px}
+.template-thumb.pop{background:#ffc145}.template-thumb.pop::after{content:"";position:absolute;inset:6px 6px 16px;border:2px solid #16112b;border-radius:5px;background:linear-gradient(135deg,#ff5f6d,#ffc371);transform:rotate(-4deg)}
+.swatch-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.swatch{width:30px;height:30px;border-radius:50%;border:2px solid #fff;box-shadow:0 0 0 1px #dfe2e9;padding:0;position:relative;overflow:hidden;cursor:pointer}
+.swatch.on{box-shadow:0 0 0 3px #202638}
+.swatch.custom input{position:absolute;inset:-6px;width:44px;height:44px;opacity:0;cursor:pointer}
+.swatch.custom::after{content:"+";position:absolute;inset:0;display:grid;place-items:center;color:#fff;font-weight:800;text-shadow:0 1px 2px #0008;pointer-events:none}
