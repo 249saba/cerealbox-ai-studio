@@ -38,8 +38,9 @@ Open the Vite URL, enter your access key once per browser session, and create a 
 | `CLIENT_ORIGIN` | Your Vercel site origin, with no trailing slash |
 | `AI_MODE` | `gemini` |
 | `GEMINI_API_KEY` | Your Gemini key |
-| `GEMINI_MODEL` | Text model ID enabled for your Gemini project, for example `gemini-2.5-flash` |
+| `GEMINI_MODEL` | Text model ID enabled for your Gemini project, for example `gemini-3.8-flash` |
 | `GEMINI_FALLBACK_MODEL` | Optional backup model used when the main one is busy. Defaults to `gemini-3.5-flash-lite`; set it to an empty value to turn the backup off |
+| `GEMINI_IMAGE_MODEL` | Optional. A Gemini image model such as `gemini-3.1-flash-image` turns on AI pictures. Gemini charges per picture and needs billing on the key. Leave it out to use designed graphics |
 
 Visit the Render URL with `/api/health` appended. Expect HTTP 200 and JSON with `status: "ok"` and the provider name.
 
@@ -47,11 +48,12 @@ Visit the Render URL with `/api/health` appended. Expect HTTP 200 and JSON with 
 
 Keep the Vercel project settings that already deploy this repo. For a new Vercel project, set Root Directory to `client` and the framework to Vite. The client build needs nothing outside the `client` folder. Set only `VITE_API_BASE` to the Render service URL followed by `/api`, for example `https://cerealbox-ai-api.onrender.com/api` if that is where you deployed this version. Redeploy Vercel after changing it. Verify the Vercel URL matches Render's `CLIENT_ORIGIN`.
 
-## Verify persistence
+## Verify the studio
 
-1. Sign in, create your campaign, generate ideas, pick a concept, and generate copy.
-2. Open Script Writer, draft and approve a script, then refresh. Select the same campaign and check that its output and script are still available.
-3. In Toast Analytics, upload a JSON array with one object per client, ad and reporting date. Object fields are `client`, `ad`, `date` (YYYY-MM-DD), `spend`, `impressions`, `clicks`, `conversions`, and `revenue`. Supply numeric metrics and use USD for spend and revenue. Reimporting a matching client, ad and date updates that row. An upload supports up to 2,000 rows.
-4. If your figures trigger a recommendation, record a decision in Ads Agent, refresh, and confirm it persists.
+1. Sign in with the workspace access key and start a new content project.
+2. Fill in the brief and save it. Six ideas appear.
+3. Pick up to three ideas and create content. Each idea gets a caption, hashtags, a call to action, an image and a short video script.
+4. Edit the caption, save, refresh the page and open the project again. Your edit should still be there.
+5. On the Image tab, download the PNG. On the Short video tab, make the video and download the WebM.
 
-For a recruiter, use a separate portfolio database with your own shareable campaigns and reports. The access key gives access to the whole workspace.
+The access key gives access to the whole workspace, so use a separate database for a portfolio demo.

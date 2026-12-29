@@ -1,23 +1,26 @@
 import mongoose from "mongoose";
 
 const { Schema, model } = mongoose;
-const campaign = new Schema({
-  name: String, client: String, audience: String, offer: String, objective: String,
-  ideas: [Schema.Types.Mixed], copy: Schema.Types.Mixed, concept: Schema.Types.Mixed,
-  script: [Schema.Types.Mixed]
+
+// One content project: the brief, the AI ideas, which ideas were picked and the content made for them.
+const project = new Schema({
+  brief: {
+    brand: String, niche: String, product: String, audience: String, platform: String,
+    goal: String, tone: String, language: String, notes: String, contentTypes: [String]
+  },
+  ideas: [Schema.Types.Mixed],
+  selectedIdeaIds: [String],
+  contents: [Schema.Types.Mixed]
+}, { timestamps: true, minimize: false });
+
+// Generated images live apart from projects so project documents stay small.
+const asset = new Schema({
+  projectId: { type: Schema.Types.ObjectId, index: true },
+  ideaId: String,
+  mimeType: String,
+  data: Buffer,
+  model: String
 }, { timestamps: true });
 
-const performance = new Schema({
-  client: String, ad: String, date: String,
-  spend: Number, impressions: Number, clicks: Number, conversions: Number, revenue: Number
-}, { timestamps: true });
-performance.index({ client: 1, ad: 1, date: 1 }, { unique: true });
-
-const decision = new Schema({
-  recommendationId: { type: String, unique: true },
-  status: String, evidence: String, recommendation: String, date: Date
-});
-
-export const Campaign = model("Campaign", campaign);
-export const Performance = model("Performance", performance);
-export const Decision = model("Decision", decision);
+export const Project = model("Project", project);
+export const Asset = model("Asset", asset);

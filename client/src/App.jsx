@@ -1,29 +1,13 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
-  Activity, ArrowUpRight, BarChart3, Bot, CheckCircle2, ChevronDown,
-  CircleHelp, Clapperboard, FileText, Image, LayoutDashboard, Lightbulb,
-  Plus, Search, Sparkles, Target, Video, WandSparkles,
-  X
+  Check, ChevronRight, Copy, Download, FileText, Image, LayoutDashboard, Lightbulb,
+  Plus, RefreshCw, Save, Sparkles, Trash2, Video, X
 } from "lucide-react";
+import { apiRequest, fetchImageUrl } from "./api";
+import { FORMATS, download, drawPost, loadImage, previewScene, renderVideo, slug } from "./media";
 
-import { apiRequest } from "./api";
-import { StaticCreative, ScriptWriter, VideoStudio, LandingPage, WorkflowNotes } from "./Production";
-import { Operations, Walkthrough } from "./Operations";
-
-const navItems = [
-  { label: "Overview", icon: LayoutDashboard },
-  { label: "Campaigns", icon: Target },
-  { label: "Idea Generator", icon: Lightbulb },
-  { label: "AI Copywriter", icon: FileText },
-  { label: "Static Creative", icon: Image },
-  { label: "Script Writer", icon: Clapperboard },
-  { label: "UGC Video", icon: Video },
-  { label: "Video Editor", icon: WandSparkles },
-  { label: "Ads Agent", icon: Bot },
-  { label: "Landing Pages", icon: LayoutDashboard },
-  { label: "Toast Analytics", icon: BarChart3 },
-  { label: "Portfolio Walkthrough", icon: CircleHelp }
-];
+const TYPE_LABELS = { post: "Post copy", image: "Image", video: "Short video" };
+const AI_TIMEOUT = 75000;
 
 function App() {
   const [key, setKey] = useState(() => sessionStorage.getItem("cerealbox-access") || "");
@@ -36,7 +20,7 @@ function App() {
     setBusy(true);
     setError("");
     try {
-      await apiRequest("/campaigns", { key: draft.trim() });
+      await apiRequest("/config", { key: draft.trim() });
       sessionStorage.setItem("cerealbox-access", draft.trim());
       setKey(draft.trim());
       setDraft("");
@@ -44,364 +28,431 @@ function App() {
     finally { setBusy(false); }
   }
 
-  if (key) return <Workspace accessKey={key} onSignOut={() => {
-    sessionStorage.removeItem("cerealbox-access");
-    setKey("");
-  }} />;
+  if (key) return <Studio accessKey={key} onSignOut={() => { sessionStorage.removeItem("cerealbox-access"); setKey(""); }} />;
 
   return <main className="page-wrap"><form className="panel tool-panel form-stack login-panel" onSubmit={unlock}>
-    <h1>CerealBox AI Studio</h1>
-    <p>Enter the access key for your agency workspace.</p>
+    <div className="brand dark"><div className="brand-mark">cb</div><div><strong>cerealbox</strong><span>CONTENT STUDIO</span></div></div>
+    <p>Enter your workspace access key to open the studio.</p>
     <Field label="Workspace access key"><input type="password" value={draft} onChange={event => setDraft(event.target.value)} autoComplete="current-password" required /></Field>
-    {error && <p role="alert">{error}</p>}
-    <button className="button primary" disabled={busy}>{busy ? "Connecting…" : "Open workspace"}</button>
+    {error && <p role="alert" className="error-text">{error}</p>}
+    <button className="button primary" disabled={busy}>{busy ? "Connecting…" : "Open studio"}</button>
   </form></main>;
 }
 
-const initialBrief = { campaignName: "", audience: "", offer: "" };
-
-function Workspace({ accessKey, onSignOut }) {
-  const [active, setActive] = useState("Overview");
-  const [campaigns, setCampaigns] = useState([]);
-  const [selected, setSelected] = useState("");
-  const [mode, setMode] = useState("");
-  const [concept, setConcept] = useState(null);
-  const [ideasMode, setIdeasMode] = useState("");
-  const [script, setScript] = useState(null);
-  const [account, setAccount] = useState("");
-  const [decisions, setDecisions] = useState({});
-  const [performance, setPerformance] = useState([]);
-  const [creating, setCreating] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const campaign = campaigns.find(item => item.id === selected);
-  const brief = campaign;
+function Studio({ accessKey, onSignOut }) {
+  const [config, setConfig] = useState(null);
+  const [projects, setProjects] = useState([]);
+  const [view, setView] = useState({ name: "home" });
+  const [project, setProject] = useState(null);
   const [notice, setNotice] = useState("");
-  const [showCampaignForm, setShowCampaignForm] = useState(false);
-  const [search, setSearch] = useState("");
-  const [ideaForm, setIdeaForm] = useState({
-    ...initialBrief, objective: "Donations", tone: "Hopeful"
-  });
-  const [ideas, setIdeas] = useState([]);
-  const [ideasLoading, setIdeasLoading] = useState(false);
-  const [copyForm, setCopyForm] = useState({
-    ...initialBrief, platform: "Meta Ads", tone: "Persuasive"
-  });
-  const [copy, setCopy] = useState(null);
-  const [copyLoading, setCopyLoading] = useState(false);
+  const [working, setWorking] = useState("");
+  const call = (path, options = {}) => apiRequest(path, { key: accessKey, ...options });
+
+  async function refreshProjects() {
+    setProjects(await call("/projects"));
+  }
 
   useEffect(() => {
-    const controller = new AbortController();
-    const options = { key: accessKey, signal: AbortSignal.any([controller.signal, AbortSignal.timeout(40000)]) };
-    const requests = [
-      ["/health", data => setMode(data.aiMode)],
-      ["/campaigns", data => { setCampaigns(data); if (data[0]) selectBrief(data[0]); }],
-      ["/performance", setPerformance],
-      ["/decisions", setDecisions]
-    ];
-    for (const [path, setter] of requests) {
-      apiRequest(path, options).then(setter).catch(error => {
-        if (!controller.signal.aborted) setNotice(error.message);
-      });
-    }
-    return () => controller.abort();
+    Promise.all([call("/config"), call("/projects")])
+      .then(([settings, list]) => { setConfig(settings); setProjects(list); })
+      .catch(error => { if (error.status === 401) onSignOut(); else setNotice(error.message); });
   }, [accessKey]);
 
-  function selectBrief(campaign) {
-    const fields = { campaignName: campaign.name, audience: campaign.audience, offer: campaign.offer };
-    setSelected(campaign.id);
-    setIdeaForm(current => ({ ...current, ...fields, objective: campaign.objective }));
-    setCopyForm(current => ({ ...current, ...fields }));
-    setIdeas(campaign.ideas || []);
-    setConcept(campaign.concept || null);
-    setCopy(campaign.copy || null);
-    setScript(campaign.script?.length ? campaign.script : null);
-  }
-
-  function cacheCampaign(id, fields) {
-    setCampaigns(current => current.map(item => item.id === id ? { ...item, ...fields } : item));
-  }
-
-  async function useConcept(idea) {
-    setSaving(true);
-    try {
-      const updated = await apiRequest(`/campaigns/${selected}`, { key: accessKey, method: "PATCH", body: { concept: idea } });
-      cacheCampaign(selected, updated);
-      setConcept(idea);
-      setScript(null);
-      setCopy(null);
-      setCopyForm(current => ({ ...current, campaignName: ideaForm.campaignName, audience: ideaForm.audience, offer: ideaForm.offer }));
-      setActive("AI Copywriter");
-    } catch (error) { setNotice(error.message); }
-    finally { setSaving(false); }
-  }
-
-  async function saveScript(scenes) {
-    if (!scenes) return;
-    setSaving(true);
-    try {
-      const updated = await apiRequest(`/campaigns/${selected}`, { key: accessKey, method: "PATCH", body: { script: scenes } });
-      cacheCampaign(selected, updated);
-      setScript(updated.script);
-      setActive("UGC Video");
-    } catch (error) { setNotice(error.message); }
-    finally { setSaving(false); }
-  }
-
-  async function requestGeneration(kind, form) {
-    return apiRequest(`/ai/${kind}`, { key: accessKey, method: "POST", body: { ...form, campaignId: selected } });
-  }
-
-  async function importRows(rows) {
-    await apiRequest("/performance", { key: accessKey, method: "POST", body: { rows } });
-    setPerformance(await apiRequest("/performance", { key: accessKey }));
-  }
-
-  async function recordDecision(id, status) {
-    const record = await apiRequest("/decisions", { key: accessKey, method: "POST", body: { id, status } });
-    setDecisions(current => ({ ...current, [id]: record }));
-  }
-
-  const filteredCampaigns = useMemo(() => {
-    const term = search.toLowerCase();
-    return campaigns.filter((campaign) =>
-      campaign.name.toLowerCase().includes(term) ||
-      campaign.client.toLowerCase().includes(term)
-    );
-  }, [campaigns, search]);
-
-  async function createCampaign(event) {
-    event.preventDefault();
-    const formElement = event.currentTarget;
-    const form = new FormData(formElement);
-    const payload = {
-      name: form.get("name").trim(),
-      client: form.get("client").trim(),
-      objective: form.get("objective"),
-      audience: form.get("audience").trim(),
-      offer: form.get("offer").trim()
-    };
-    if (!payload.name || !payload.client || !payload.audience || !payload.offer) {
-      setNotice("Complete all required campaign fields.");
-      return;
-    }
-    setCreating(true);
-    try {
-      const campaign = await apiRequest("/campaigns", { key: accessKey, method: "POST", body: payload });
-      setCampaigns(current => [campaign, ...current.filter(item => item.id !== campaign.id)]);
-      selectBrief(campaign);
-      setShowCampaignForm(false);
-      setActive("Idea Generator");
-      setNotice("Campaign created.");
-    } catch (error) { setNotice(error.message); }
-    finally { setCreating(false); }
-  }
-
-  async function generateIdeas(event) {
-    event.preventDefault();
-    setIdeasLoading(true);
+  async function openProject(id) {
     setNotice("");
+    setWorking("Opening project…");
     try {
-      const data = await requestGeneration("ideas", ideaForm);
-      setIdeas(data.ideas);
-      cacheCampaign(selected, { ideas: data.ideas });
-      setIdeasMode(data.mode);
-    } catch (error) {
-      setNotice(error.message);
-    } finally {
-      setIdeasLoading(false);
-    }
+      setProject(await call(`/projects/${id}`));
+      setView({ name: "project", id });
+    } catch (error) { setNotice(error.message); }
+    finally { setWorking(""); }
   }
 
-  async function generateCopy(event) {
-    event.preventDefault();
-    setCopyLoading(true);
+  async function generateIdeas(id) {
     setNotice("");
+    setWorking("Coming up with content ideas…");
     try {
-      const result = await requestGeneration("copy", { ...copyForm, concept });
-      setCopy(result);
-      cacheCampaign(selected, { copy: result, script: [] });
-      setScript(null);
-    } catch (error) {
-      setNotice(error.message);
-    } finally {
-      setCopyLoading(false);
-    }
+      setProject(await call(`/projects/${id}/ideas`, { method: "POST", timeout: AI_TIMEOUT }));
+      refreshProjects().catch(() => {});
+    } catch (error) { setNotice(error.message); }
+    finally { setWorking(""); }
   }
 
-  const stats = [
-    { label: "Total campaigns", value: campaigns.length.toString(), change: "Saved in MongoDB", icon: Target, color: "purple" },
-    { label: "AI ideas generated", value: ideas.length.toString(), change: "Latest generation", icon: Lightbulb, color: "orange" },
-    { label: "Copy variations", value: copy ? "3" : "0", change: "Latest generation", icon: FileText, color: "blue" },
-    { label: "Workflow status", value: "Ready", change: mode || "Connecting", icon: Activity, color: "green" }
-  ];
-
-  const creative = ["Idea Generator", "AI Copywriter", "Static Creative", "Script Writer", "UGC Video", "Video Editor", "Landing Pages"];
-  const busy = ideasLoading || copyLoading || saving || creating;
-
-  function renderContent() {
-    if (creative.includes(active) && !brief) return <EmptyState title="Create a campaign first" text="Save a brief to start producing creative." action="New campaign" onClick={() => setShowCampaignForm(true)} />;
-    if (["UGC Video", "Video Editor"].includes(active) && !script) return <EmptyState title="Approve a script first" text="Open Script Writer and approve the scenes you want to render." action="Open Script Writer" onClick={() => setActive("Script Writer")} />;
-    if (active === "Campaigns") {
-      return <CampaignsPage campaigns={filteredCampaigns} loading={false} search={search}
-        setSearch={setSearch} onCreate={() => setShowCampaignForm(true)} />;
-    }
-    if (active === "Idea Generator") {
-      return <IdeaPage form={ideaForm} setForm={setIdeaForm} onSubmit={generateIdeas}
-        ideas={ideas} loading={ideasLoading || saving} mode={ideasMode || mode} onUse={useConcept} />;
-    }
-    if (active === "AI Copywriter") {
-      return <CopyPage form={copyForm} setForm={setCopyForm} onSubmit={generateCopy}
-        result={copy} loading={copyLoading} concept={concept} />;
-    }
-    if (active === "Static Creative") return <StaticCreative key={selected} brief={brief} concept={concept} copy={copy} />;
-    if (active === "Script Writer") return <ScriptWriter key={selected} brief={brief} concept={concept} script={script} onSave={saveScript} saving={saving} />;
-    if (active === "UGC Video" || active === "Video Editor") return <VideoStudio key={selected + active} name={active} brief={brief} script={script} onNext={() => setActive("Video Editor")} />;
-    if (active === "Landing Pages") return <LandingPage key={selected} brief={brief} copy={copy} concept={concept} />;
-    if (active === "Toast Analytics" || active === "Ads Agent") return <Operations key={active} name={active} client={account} setClient={setAccount} decisions={decisions} performance={performance} onImport={importRows} onDecision={recordDecision} navigate={setActive} />;
-    if (active === "Portfolio Walkthrough") return <Walkthrough navigate={setActive} />;
-    return <Overview campaigns={campaigns} stats={stats} onCreate={() => setShowCampaignForm(true)}
-      setActive={setActive} />;
+  async function createProject(brief) {
+    setNotice("");
+    setWorking("Saving your brief…");
+    let created;
+    try {
+      created = await call("/projects", { method: "POST", body: brief });
+      setProject(created);
+      setView({ name: "project", id: created.id });
+      refreshProjects().catch(() => {});
+    } catch (error) { setNotice(error.message); setWorking(""); return; }
+    await generateIdeas(created.id);
   }
 
-  return (
-    <div className="app-shell">
-      <aside className="sidebar">
-        <div className="brand">
-          <div className="brand-mark">cb</div>
-          <div><strong>cerealbox</strong><span>AI STUDIO</span></div>
-        </div>
-        <div className="workspace-switch">
-          <div className="workspace-avatar">CB</div>
-          <div><strong>Agency workspace</strong><small>Connected workspace</small></div>
-          <ChevronDown size={15} />
-        </div>
-        <p className="nav-heading">WORKSPACE</p>
-        <nav>
-          {navItems.map(({ label, icon: Icon }) => (
-            <button key={label} className={`nav-link ${active === label ? "active" : ""}`}
-              disabled={busy} onClick={() => { setNotice(""); setActive(label); }}>
-              <Icon size={17} strokeWidth={1.8} /><span>{label}</span>
-              {label === "Idea Generator" && <span className="nav-dot" />}
-            </button>
-          ))}
-        </nav>
-        <div className="sidebar-bottom">
-          <div className="profile">
-            <div className="profile-avatar">U</div>
-            <div><strong>Saba Areej</strong><small>Campaign studio</small></div>
-            <MoreDots />
-          </div>
-        </div>
-      </aside>
+  async function createContent(ideaIds) {
+    setNotice("");
+    setWorking("Saving your picks…");
+    try {
+      let current = await call(`/projects/${project.id}/selection`, { method: "PUT", body: { ideaIds } });
+      setProject(current);
+      const missing = ideaIds.filter(id => !current.contents.some(item => item.ideaId === id));
+      for (const [index, ideaId] of missing.entries()) {
+        const idea = current.ideas.find(item => item.id === ideaId);
+        setWorking(`Writing content ${index + 1} of ${missing.length}: ${idea.title}`);
+        const content = await call(`/projects/${project.id}/ideas/${ideaId}/content`, { method: "POST", timeout: AI_TIMEOUT });
+        current = { ...current, contents: [...current.contents.filter(item => item.ideaId !== ideaId), content] };
+        setProject(current);
+      }
+      refreshProjects().catch(() => {});
+      return true;
+    } catch (error) { setNotice(error.message); return false; }
+    finally { setWorking(""); }
+  }
 
-      <main className="main-area">
-        <header className="topbar">
-          <div className="breadcrumb"><span>Workspace</span><span>/</span><strong>{active}</strong></div>
-          <div className="top-actions">
-            <span className="environment"><span /> {mode ? mode.toUpperCase() : "CONNECTING"}</span>
-            <button className="button secondary" disabled={busy} onClick={onSignOut}>Sign out</button>
-          </div>
-        </header>
-        <div className="page-wrap">
-          {notice && <div className="notice" role="status"><span>{notice}</span><button aria-label="Dismiss message" onClick={() => setNotice("")}><X size={15}/></button></div>}
-          {creative.includes(active) && campaigns.length > 0
-            && <label className="field campaign-picker">Campaign brief<select value={selected} disabled={busy} onChange={e => selectBrief(campaigns.find(item => item.id === e.target.value))}>
-              {campaigns.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-            </select></label>}
-          {renderContent()}
+  function replaceContent(content) {
+    setProject(current => ({ ...current, contents: [...current.contents.filter(item => item.ideaId !== content.ideaId), content] }));
+  }
+
+  async function deleteProject(id) {
+    if (!window.confirm("Delete this project and everything made for it?")) return;
+    try {
+      await call(`/projects/${id}`, { method: "DELETE" });
+      if (project?.id === id) { setProject(null); setView({ name: "home" }); }
+      await refreshProjects();
+    } catch (error) { setNotice(error.message); }
+  }
+
+  const go = name => { setNotice(""); setView({ name }); };
+  const title = view.name === "new" ? "New project" : view.name === "project" && project ? project.brief.brand : "Projects";
+
+  return <div className="app-shell">
+    <aside className="sidebar">
+      <div className="brand"><div className="brand-mark">cb</div><div><strong>cerealbox</strong><span>CONTENT STUDIO</span></div></div>
+      <button className="button primary full new-project" disabled={Boolean(working)} onClick={() => go("new")}><Plus size={16} /><span>New content project</span></button>
+      <p className="nav-heading">STUDIO</p>
+      <nav>
+        <button className={`nav-link ${view.name === "home" ? "active" : ""}`} disabled={Boolean(working)} onClick={() => go("home")}><LayoutDashboard size={17} /><span>All projects</span></button>
+      </nav>
+      {projects.length > 0 && <>
+        <p className="nav-heading spaced">RECENT</p>
+        <nav>{projects.slice(0, 8).map(item => <button key={item.id} disabled={Boolean(working)} className={`nav-link ${view.name === "project" && view.id === item.id ? "active" : ""}`} onClick={() => openProject(item.id)}>
+          <span className="nav-initial">{item.brief.brand.slice(0, 1).toUpperCase()}</span><span>{item.brief.brand} · {item.brief.platform}</span>
+        </button>)}</nav>
+      </>}
+    </aside>
+    <main className="main-area">
+      <header className="topbar">
+        <div className="breadcrumb"><span>Studio</span><span>/</span><strong>{title}</strong></div>
+        <div className="top-actions">
+          <span className="environment"><span /> {config ? `${config.aiMode.toUpperCase()}${config.imagesEnabled ? " · AI PICTURES ON" : ""}` : "CONNECTING"}</span>
+          <button className="button secondary" disabled={Boolean(working)} onClick={onSignOut}>Sign out</button>
         </div>
-      </main>
-
-      {showCampaignForm && <Modal title="Create a campaign" onClose={() => setShowCampaignForm(false)}>
-        <form className="form-stack" onSubmit={createCampaign}>
-          <Field label="Campaign name"><input name="name" placeholder="e.g. Education for Every Child" required /></Field>
-          <Field label="Client name"><input name="client" placeholder="e.g. Bright Future Foundation" required /></Field>
-          <Field label="Campaign objective"><select name="objective"><option>Donations</option><option>Lead generation</option><option>Sales</option><option>Awareness</option><option>Traffic</option></select></Field>
-          <Field label="Target audience"><input name="audience" placeholder="e.g. Parents and education supporters" required /></Field>
-          <Field label="Offer / key message"><textarea name="offer" placeholder="What are you asking people to do?" rows="3" required /></Field>
-          <div className="modal-actions"><button type="button" className="button secondary" onClick={() => setShowCampaignForm(false)}>Cancel</button><button className="button primary" type="submit" disabled={creating}><Plus size={16}/>{creating ? "Saving…" : "Create campaign"}</button></div>
-        </form>
-      </Modal>}
-    </div>
-  );
-}
-
-function Overview({ campaigns, stats, onCreate, setActive }) {
-  return <>
-    <div className="welcome-row">
-      <div><h1>CerealBox AI Studio</h1><p>Here's what's happening across your creative workspace.</p></div>
-      <button className="button primary" onClick={onCreate}><Plus size={17}/>New campaign</button>
-    </div>
-    <div className="hero-panel">
-      <div className="hero-copy"><div className="hero-tag"><Sparkles size={14}/> YOUR AI CREATIVE WORKSPACE</div>
-        <h2>Turn campaign ideas<br/>into <em>creative that works.</em></h2>
-        <p>Generate campaign concepts, write compelling copy and build creative workflows — all in one place.</p>
-        <button className="button hero-button" onClick={() => setActive("Idea Generator")}>Explore idea generator <ArrowUpRight size={16}/></button>
+      </header>
+      <div className="page-wrap">
+        {notice && <div className="notice" role="alert"><span>{notice}</span><button aria-label="Dismiss message" onClick={() => setNotice("")}><X size={15} /></button></div>}
+        {working && <div className="working" role="status"><span className="spinner" />{working}</div>}
+        {view.name === "home" && <Home projects={projects} onNew={() => go("new")} onOpen={openProject} onDelete={deleteProject} busy={Boolean(working)} />}
+        {view.name === "new" && config && <BriefForm config={config} busy={Boolean(working)} onSubmit={createProject} onCancel={() => go("home")} />}
+        {view.name === "project" && project && config && <ProjectView key={project.id} project={project} config={config} accessKey={accessKey}
+          busy={Boolean(working)} onGenerateIdeas={() => generateIdeas(project.id)} onCreateContent={createContent} onContent={replaceContent} onNotice={setNotice} />}
       </div>
-      <div className="hero-art"><div className="orb orb-one"/><div className="orb orb-two"/><div className="floating-card card-a"><Lightbulb size={18}/><span>Fresh ideas</span><strong>10 concepts</strong></div><div className="floating-card card-b"><FileText size={18}/><span>Copy variations</span><strong>Ready to review</strong></div><div className="hero-spark">✳</div></div>
+    </main>
+  </div>;
+}
+
+function Home({ projects, onNew, onOpen, onDelete, busy }) {
+  return <>
+    <div className="hero-panel studio-hero">
+      <div className="hero-copy">
+        <div className="hero-tag"><Sparkles size={14} /> AI CONTENT STUDIO</div>
+        <h2>From one brief to <em>ready-to-post content.</em></h2>
+        <p>Tell the studio about your brand and audience. It suggests content ideas, you pick the best ones, and it writes the post, designs the image and builds a short video for each.</p>
+        <button className="button hero-button" disabled={busy} onClick={onNew}><Plus size={16} /> Start a new project</button>
+      </div>
+      <ol className="hero-steps">
+        <li><span>1</span><div><strong>Fill in the brief</strong><small>Brand, audience, platform, goal and tone</small></div></li>
+        <li><span>2</span><div><strong>Pick your ideas</strong><small>Six AI ideas, choose up to three</small></div></li>
+        <li><span>3</span><div><strong>Get the content</strong><small>Caption, hashtags, image and video</small></div></li>
+      </ol>
     </div>
-    <div className="section-heading"><div><h2>Workspace overview</h2><p>Your creative activity at a glance.</p></div><span className="period-label">All time <ChevronDown size={14}/></span></div>
-    <div className="stats-grid">{stats.map(({label,value,change,icon:Icon,color}) => <div className="stat-card" key={label}><div className={`stat-icon ${color}`}><Icon size={19}/></div><div className="stat-label">{label}</div><div className="stat-value">{value}</div><div className="stat-change">{change}</div></div>)}</div>
-    <div className="content-grid">
-      <section className="panel campaign-panel"><div className="panel-heading"><div><h3>Recent campaigns</h3><p>Your latest campaign projects.</p></div><button className="text-button" onClick={() => setActive("Campaigns")}>View all <ArrowUpRight size={14}/></button></div>
-        {campaigns.length ? <div className="recent-list">{campaigns.slice(0,4).map(c => <div className="recent-item" key={c.id}><div className="campaign-symbol">{c.name.slice(0,1).toUpperCase()}</div><div className="recent-info"><strong>{c.name}</strong><small>{c.client} · {c.objective}</small></div><span className="status-pill">Draft</span></div>)}</div> : <EmptyState title="No campaigns yet" text="Create your first campaign to start building creative workflows." action="Create campaign" onClick={onCreate}/>}
-      </section>
-      <section className="panel quick-panel"><div className="panel-heading"><div><h3>Quick actions</h3><p>Start creating with AI.</p></div><Sparkles size={19} className="muted-icon"/></div>
-        <QuickAction icon={Lightbulb} title="Generate campaign ideas" text="Explore new creative directions" onClick={() => setActive("Idea Generator")}/>
-        <QuickAction icon={FileText} title="Write ad copy" text="Create headlines and variations" onClick={() => setActive("AI Copywriter")}/>
-        <QuickAction icon={Target} title="Create a campaign" text="Set up a new campaign brief" onClick={onCreate}/>
-      </section>
+    <div className="section-heading"><div><h2>Your projects</h2><p>Everything is saved, so you can come back and keep editing.</p></div></div>
+    {projects.length ? <div className="campaign-grid">{projects.map(item => <article className="campaign-card project-card" key={item.id}>
+      <div className="campaign-card-top"><div className="campaign-symbol large">{item.brief.brand.slice(0, 1).toUpperCase()}</div><span className="status-pill">{item.contentCount ? `${item.contentCount} ready` : item.ideaCount ? "Ideas ready" : "Brief"}</span></div>
+      <h3>{item.brief.brand}</h3><p>{item.brief.product}</p>
+      <div className="campaign-meta"><span>{item.brief.platform}</span><span>{item.brief.goal}</span><span>{new Date(item.updatedAt).toLocaleDateString()}</span></div>
+      <div className="card-actions"><button className="button secondary" disabled={busy} onClick={() => onOpen(item.id)}>Open <ChevronRight size={14} /></button><button className="icon-button" aria-label={`Delete ${item.brief.brand}`} disabled={busy} onClick={() => onDelete(item.id)}><Trash2 size={16} /></button></div>
+    </article>)}</div> : <div className="empty-results"><div className="empty-illustration"><Lightbulb size={28} /></div><h3>No projects yet</h3><p>Start with a short brief. It takes about a minute.</p><button className="button primary" onClick={onNew}><Plus size={16} /> New content project</button></div>}
+  </>;
+}
+
+function BriefForm({ config, busy, onSubmit, onCancel }) {
+  const [form, setForm] = useState({
+    brand: "", niche: "", product: "", audience: "", platform: config.platforms[0], goal: config.goals[0],
+    tone: config.tones[0], language: "English", notes: "", contentTypes: [...config.contentTypes]
+  });
+  const set = (field, value) => setForm(current => ({ ...current, [field]: value }));
+  const toggleType = type => set("contentTypes", form.contentTypes.includes(type) ? form.contentTypes.filter(item => item !== type) : [...form.contentTypes, type]);
+  function submit(event) {
+    event.preventDefault();
+    onSubmit({ ...form, contentTypes: config.contentTypes.filter(type => form.contentTypes.includes(type)) });
+  }
+  return <>
+    <div className="page-title-row"><div><div className="eyebrow">STEP 1 OF 3</div><h1>Content brief</h1><p>The more specific you are, the better the ideas.</p></div></div>
+    <form className="panel tool-panel brief-form" onSubmit={submit}><fieldset className="form-stack form-fields" disabled={busy}>
+      <div className="two-fields">
+        <Field label="Brand or creator name *"><input value={form.brand} maxLength={120} onChange={e => set("brand", e.target.value)} placeholder="e.g. Crunchy Co" required /></Field>
+        <Field label="Niche or industry"><input value={form.niche} maxLength={200} onChange={e => set("niche", e.target.value)} placeholder="e.g. Healthy breakfast foods" /></Field>
+      </div>
+      <Field label="What are you promoting? *"><textarea rows="3" value={form.product} maxLength={1000} onChange={e => set("product", e.target.value)} placeholder="The product, service, offer or message, with the key facts" required /></Field>
+      <Field label="Who is it for? *"><input value={form.audience} maxLength={600} onChange={e => set("audience", e.target.value)} placeholder="e.g. Busy parents of school-age kids in Lahore" required /></Field>
+      <div className="three-fields">
+        <Field label="Platform *"><select value={form.platform} onChange={e => set("platform", e.target.value)}>{config.platforms.map(item => <option key={item}>{item}</option>)}</select></Field>
+        <Field label="Goal *"><select value={form.goal} onChange={e => set("goal", e.target.value)}>{config.goals.map(item => <option key={item}>{item}</option>)}</select></Field>
+        <Field label="Tone *"><select value={form.tone} onChange={e => set("tone", e.target.value)}>{config.tones.map(item => <option key={item}>{item}</option>)}</select></Field>
+      </div>
+      <div className="two-fields">
+        <Field label="Language"><input value={form.language} maxLength={40} onChange={e => set("language", e.target.value)} placeholder="English" /></Field>
+        <div className="field"><span>Content to create *</span><div className="chip-row">{config.contentTypes.map(type => <button type="button" key={type} className={`chip ${form.contentTypes.includes(type) ? "on" : ""}`} aria-pressed={form.contentTypes.includes(type)} onClick={() => toggleType(type)}>{form.contentTypes.includes(type) && <Check size={13} />}{TYPE_LABELS[type]}</button>)}</div></div>
+      </div>
+      <Field label="Anything else? (optional)"><textarea rows="3" value={form.notes} maxLength={1500} onChange={e => set("notes", e.target.value)} placeholder="Prices, dates, words to avoid, brand colours, what to mention…" /></Field>
+      <div className="modal-actions">
+        <button type="button" className="button secondary" onClick={onCancel}>Cancel</button>
+        <button className="button primary" disabled={busy || !form.contentTypes.length}><Sparkles size={16} /> Save brief and get ideas</button>
+      </div>
+    </fieldset></form>
+  </>;
+}
+
+function ProjectView({ project, config, accessKey, busy, onGenerateIdeas, onCreateContent, onContent, onNotice }) {
+  const hasContent = project.contents.length > 0;
+  const [step, setStep] = useState(hasContent ? 3 : 2);
+  const [picks, setPicks] = useState(project.selectedIdeaIds || []);
+  const brief = project.brief;
+  useEffect(() => { setPicks(project.selectedIdeaIds || []); }, [project.ideas]);
+
+  function toggle(id) {
+    setPicks(current => current.includes(id) ? current.filter(item => item !== id) : current.length >= config.maxSelected ? current : [...current, id]);
+  }
+  async function create() {
+    if (await onCreateContent(picks)) setStep(3);
+  }
+  function regenerate() {
+    if (hasContent && !window.confirm("New ideas replace the current ideas and the content made from them. Continue?")) return;
+    setStep(2);
+    onGenerateIdeas();
+  }
+
+  return <>
+    <div className="page-title-row"><div><div className="eyebrow">{brief.platform.toUpperCase()} · {brief.goal.toUpperCase()}</div><h1>{brief.brand}</h1><p>{brief.product}</p></div></div>
+    <div className="stepper">
+      <span className="step done"><Check size={13} /> Brief</span><ChevronRight size={14} />
+      <button className={`step ${step === 2 ? "current" : project.ideas.length ? "done" : ""}`} disabled={busy} onClick={() => setStep(2)}>2 · Pick ideas</button><ChevronRight size={14} />
+      <button className={`step ${step === 3 ? "current" : hasContent ? "done" : ""}`} disabled={busy || !hasContent} onClick={() => setStep(3)}>3 · Content</button>
     </div>
-    <div className="footnote"><CheckCircle2 size={15}/> Prototype environment · No live client accounts connected</div>
+    <details className="panel brief-summary"><summary>Brief</summary><dl>
+      <dt>Audience</dt><dd>{brief.audience}</dd><dt>Tone</dt><dd>{brief.tone}</dd><dt>Language</dt><dd>{brief.language}</dd>
+      {brief.niche && <><dt>Niche</dt><dd>{brief.niche}</dd></>}<dt>Content</dt><dd>{brief.contentTypes.map(type => TYPE_LABELS[type]).join(", ")}</dd>
+      {brief.notes && <><dt>Notes</dt><dd>{brief.notes}</dd></>}
+    </dl></details>
+
+    {step === 2 && <section>
+      <div className="results-heading"><div><h3>Content ideas</h3><p>{project.ideas.length ? `Pick up to ${config.maxSelected} ideas to turn into content.` : "Generate ideas from your brief."}</p></div>
+        <button className="button secondary" disabled={busy} onClick={regenerate}><RefreshCw size={14} /> {project.ideas.length ? "New ideas" : "Generate ideas"}</button></div>
+      {project.ideas.length ? <div className="idea-grid">{project.ideas.map((idea, i) => {
+        const on = picks.includes(idea.id);
+        return <button type="button" key={idea.id} className={`idea-card pickable ${on ? "picked" : ""}`} aria-pressed={on} disabled={busy} onClick={() => toggle(idea.id)}>
+          <div className="idea-card-top"><span className="idea-number">IDEA {i + 1}</span><span className="idea-angle">{idea.format}</span></div>
+          <h3>{idea.title}</h3>
+          <div className="idea-hook"><small>HOOK</small><strong>“{idea.hook}”</strong></div>
+          <p>{idea.angle}</p><p className="why">{idea.whyItWorks}</p>
+          <span className="pick-mark">{on ? <><Check size={14} /> Picked</> : "Pick this idea"}</span>
+        </button>;
+      })}</div> : <div className="empty-results"><div className="empty-illustration"><Lightbulb size={28} /></div><h3>No ideas yet</h3><p>Generate six ideas tailored to your brief.</p></div>}
+      {project.ideas.length > 0 && <div className="sticky-actions"><span>{picks.length} of {config.maxSelected} picked</span>
+        <button className="button primary" disabled={busy || !picks.length} onClick={create}><Sparkles size={16} /> Create content{picks.length ? ` for ${picks.length} ${picks.length === 1 ? "idea" : "ideas"}` : ""}</button></div>}
+    </section>}
+
+    {step === 3 && <ContentStudio project={project} config={config} accessKey={accessKey} busy={busy} onContent={onContent} onNotice={onNotice} />}
   </>;
 }
 
-function CampaignsPage({ campaigns, loading, search, setSearch, onCreate }) {
-  return <><div className="page-title-row"><div><div className="eyebrow">WORKSPACE</div><h1>Campaigns</h1><p>Manage your client campaigns and creative briefs.</p></div><button className="button primary" onClick={onCreate}><Plus size={17}/>New campaign</button></div>
-    <div className="toolbar"><div className="search-box"><Search size={17}/><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search campaigns or clients..." /></div><span className="result-count">{campaigns.length} campaigns</span></div>
-    {loading ? <p className="muted">Loading campaigns...</p> : campaigns.length ? <div className="campaign-grid">{campaigns.map(c=><div className="campaign-card" key={c.id}><div className="campaign-card-top"><div className="campaign-symbol large">{c.name.slice(0,1).toUpperCase()}</div><span className="status-pill">Draft</span></div><h3>{c.name}</h3><p>{c.client}</p><div className="campaign-meta"><span>{c.objective}</span><span>{new Date(c.createdAt).toLocaleDateString()}</span></div><div className="campaign-audience"><small>TARGET AUDIENCE</small><p>{c.audience}</p></div></div>)}</div> : <EmptyState title="No matching campaigns" text="Create a campaign or change your search." action="New campaign" onClick={onCreate}/>}
-  </>;
+function ContentStudio({ project, config, accessKey, busy, onContent, onNotice }) {
+  const ideas = project.selectedIdeaIds.map(id => project.ideas.find(idea => idea.id === id)).filter(Boolean);
+  const [activeId, setActiveId] = useState(ideas[0]?.id);
+  const types = project.brief.contentTypes;
+  const [tab, setTab] = useState(types[0]);
+  const [saving, setSaving] = useState("");
+  const idea = ideas.find(item => item.id === activeId) || ideas[0];
+  if (!idea) return null;
+  const content = project.contents.find(item => item.ideaId === idea.id);
+  const call = (path, options = {}) => apiRequest(`/projects/${project.id}/ideas/${idea.id}${path}`, { key: accessKey, ...options });
+
+  async function run(label, action) {
+    setSaving(label);
+    onNotice("");
+    try { onContent(await action()); return true; }
+    catch (error) { onNotice(error.message); return false; }
+    finally { setSaving(""); }
+  }
+  const save = changes => run("Saving…", () => call("/content", { method: "PATCH", body: changes }));
+  const write = () => run("Writing content…", () => call("/content", { method: "POST", timeout: AI_TIMEOUT }));
+  const rewrite = () => window.confirm("Write new content for this idea? Your edits and picture for it will be replaced.") && write();
+  const makeImage = aspectRatio => run("Creating the AI picture…", () => call("/image", { method: "POST", body: { aspectRatio }, timeout: AI_TIMEOUT }));
+
+  const disabled = busy || Boolean(saving);
+  return <section>
+    <div className="idea-tabs" role="tablist">{ideas.map(item => <button key={item.id} role="tab" aria-selected={item.id === idea.id} className={item.id === idea.id ? "active" : ""} disabled={disabled} onClick={() => setActiveId(item.id)}>{item.title}</button>)}</div>
+    {!content ? <div className="empty-results"><h3>No content yet for this idea</h3><p>Create it from your brief.</p><button className="button primary" disabled={disabled} onClick={write}><Sparkles size={16} /> Create content</button></div> : <>
+      <div className="content-toolbar">
+        <div className="type-tabs">{types.map(type => <button key={type} className={tab === type ? "active" : ""} disabled={disabled} onClick={() => setTab(type)}>{type === "post" ? <FileText size={15} /> : type === "image" ? <Image size={15} /> : <Video size={15} />}{TYPE_LABELS[type]}</button>)}</div>
+        <div className="toolbar-right">{saving && <span className="saving"><span className="spinner" />{saving}</span>}<button className="button secondary" disabled={disabled} onClick={rewrite}><RefreshCw size={14} /> Rewrite</button></div>
+      </div>
+      {tab === "post" && <PostEditor key={`${idea.id}-${content.generatedAt}`} content={content} brief={project.brief} disabled={disabled} onSave={save} />}
+      {tab === "image" && <ImageEditor key={`${idea.id}-${content.generatedAt}`} content={content} brief={project.brief} config={config} accessKey={accessKey} disabled={disabled} onSave={save} onGenerate={makeImage} onNotice={onNotice} />}
+      {tab === "video" && <VideoEditor key={`${idea.id}-${content.generatedAt}`} content={content} brief={project.brief} idea={idea} accessKey={accessKey} disabled={disabled} onSave={save} onNotice={onNotice} />}
+    </>}
+  </section>;
 }
 
-function IdeaPage({ form, setForm, onSubmit, ideas, loading, mode, onUse }) {
-  const update = (key, value) => setForm(current => ({...current,[key]:value}));
-  return <><div className="page-title-row"><div><div className="eyebrow">AI CREATIVE TOOLS</div><h1>Idea Generator <span className="new-pill">BETA</span></h1><p>Find fresh campaign angles and creative directions.</p></div></div>
-    <div className="generator-layout"><section className="panel generator-form"><div className="panel-heading"><div><h3>Campaign brief</h3><p>Give the generator some context.</p></div><Lightbulb className="muted-icon"/></div>
-      <form className="form-stack" onSubmit={onSubmit}><fieldset className="form-stack form-fields" disabled={loading}>
-        <Field label="Campaign / product name"><input value={form.campaignName} readOnly placeholder="e.g. Education for Every Child" required /></Field>
-        <Field label="Target audience"><input value={form.audience} readOnly placeholder="Who do you want to reach?" required /></Field>
-        <Field label="Offer / key message"><textarea value={form.offer} readOnly placeholder="What is the campaign asking people to do?" rows="3" required /></Field>
-        <div className="two-fields"><Field label="Objective"><select value={form.objective} onChange={e=>update("objective",e.target.value)}><option>Donations</option><option>Sales</option><option>Leads</option><option>Awareness</option><option>Traffic</option></select></Field><Field label="Tone"><select value={form.tone} onChange={e=>update("tone",e.target.value)}><option>Hopeful</option><option>Urgent</option><option>Emotional</option><option>Playful</option><option>Professional</option></select></Field></div>
-        <button className="button primary full" disabled={loading}>{loading ? <span className="spinner"/> : <Sparkles size={16}/>} {loading ? "Generating ideas..." : "Generate campaign ideas"}</button>
-
-      </fieldset></form>
-    </section><section className="results-area"><div className="results-heading"><div><h3>Generated concepts</h3><p>{ideas.length ? `${ideas.length} concepts generated` : "Your campaign ideas will appear here."}</p></div><span className="ai-chip"><Sparkles size={13}/> {mode ? mode.toUpperCase() : "AI OUTPUT"}</span></div>
-      {ideas.length ? <div className="idea-list">{ideas.map((idea,i)=><article className="idea-card" key={i}><div className="idea-card-top"><span className="idea-number">CONCEPT 0{i+1}</span><span className="idea-angle">{idea.angle}</span></div><h3>{idea.title}</h3><p>{idea.description}</p><div className="idea-hook"><small>HOOK</small><strong>“{idea.hook}”</strong></div><div className="idea-footer"><span><Target size={14}/> {idea.format}</span><button className="text-button" onClick={()=>navigator.clipboard?.writeText(`${idea.title}\n${idea.description}\nHook: ${idea.hook}`)}>Copy concept</button><button className="text-button" disabled={loading} onClick={() => onUse(idea)}>Use in Copywriter</button></div></article>)}</div> : <div className="empty-results"><div className="empty-illustration"><Lightbulb size={29}/></div><h3>Ideas start here</h3><p>Complete the campaign brief and generate concepts tailored to your audience and objective.</p></div>}
-    </section></div><WorkflowNotes name="Idea Generator" />
-  </>;
+function PostEditor({ content, brief, disabled, onSave }) {
+  const [caption, setCaption] = useState(content.caption);
+  const [cta, setCta] = useState(content.cta);
+  const [tags, setTags] = useState(content.hashtags.map(tag => `#${tag}`).join(" "));
+  const [copied, setCopied] = useState(false);
+  const hashtags = tags.split(/[\s,]+/).map(tag => tag.replace(/^#+/, "")).filter(Boolean);
+  const full = `${caption}\n\n${cta}\n\n${hashtags.map(tag => `#${tag}`).join(" ")}`.trim();
+  const changed = caption !== content.caption || cta !== content.cta || hashtags.join(" ") !== content.hashtags.join(" ");
+  async function copy() {
+    try { await navigator.clipboard.writeText(full); setCopied(true); setTimeout(() => setCopied(false), 1500); }
+    catch { download(`${slug(brief.brand)}-post.txt`, full); }
+  }
+  return <div className="generator-layout">
+    <section className="panel tool-panel form-stack">
+      <Field label="Caption"><textarea rows="9" value={caption} maxLength={4000} onChange={e => setCaption(e.target.value)} /></Field>
+      <Field label="Call to action"><input value={cta} maxLength={300} onChange={e => setCta(e.target.value)} /></Field>
+      <Field label="Hashtags"><textarea rows="2" value={tags} onChange={e => setTags(e.target.value)} /></Field>
+      <div className="action-row">
+        <button className="button primary" disabled={disabled || !changed || !caption.trim() || !cta.trim()} onClick={() => onSave({ caption, cta, hashtags })}><Save size={15} /> Save changes</button>
+        <button className="button secondary" onClick={copy}>{copied ? <Check size={15} /> : <Copy size={15} />}{copied ? "Copied" : "Copy post"}</button>
+        <button className="button secondary" onClick={() => download(`${slug(brief.brand)}-post.txt`, full)}><Download size={15} /> Download</button>
+      </div>
+    </section>
+    <div className="post-preview"><div className="post-head"><span className="post-avatar">{brief.brand.slice(0, 1).toUpperCase()}</span><strong>{brief.brand}</strong><small>{brief.platform}</small></div>
+      <p className="post-text">{caption}</p><p className="post-cta">{cta}</p><p className="post-tags">{hashtags.map(tag => `#${tag}`).join(" ")}</p>
+      <small className="char-count">{full.length} characters</small></div>
+  </div>;
 }
 
-function CopyPage({ form, setForm, onSubmit, result, loading, concept }) {
-  const update=(key,value)=>setForm(current=>({...current,[key]:value}));
-  return <><div className="page-title-row"><div><div className="eyebrow">AI CREATIVE TOOLS</div><h1>AI Copywriter</h1><p>Generate campaign-ready messaging and copy variations.</p></div></div>
-    <div className="generator-layout"><section className="panel generator-form"><div className="panel-heading"><div><h3>Copy brief</h3><p>{concept ? `Selected concept · ${concept.title}` : "Describe what you’re advertising."}</p></div><FileText className="muted-icon"/></div>
-      <form className="form-stack" onSubmit={onSubmit}><fieldset className="form-stack form-fields" disabled={loading}>
-        <Field label="Campaign / product name"><input value={form.campaignName} readOnly placeholder="Campaign name" required /></Field>
-        <Field label="Target audience"><input value={form.audience} readOnly placeholder="Target audience" required /></Field>
-        <Field label="Offer / key message"><textarea value={form.offer} readOnly placeholder="Main benefit or message" rows="3" required /></Field>
-        <div className="two-fields"><Field label="Platform"><select value={form.platform} onChange={e=>update("platform",e.target.value)}><option>Meta Ads</option><option>Instagram</option><option>Facebook</option><option>TikTok</option></select></Field><Field label="Tone"><select value={form.tone} onChange={e=>update("tone",e.target.value)}><option>Persuasive</option><option>Emotional</option><option>Friendly</option><option>Urgent</option><option>Professional</option></select></Field></div>
-        <button className="button primary full" disabled={loading}>{loading ? <span className="spinner"/> : <Sparkles size={16}/>} {loading ? "Writing copy..." : "Generate ad copy"}</button>
-      </fieldset></form>
-    </section><section className="results-area"><div className="results-heading"><div><h3>Copy variations</h3><p>{result ? "Review and refine the generated messaging." : "Your generated ad copy will appear here."}</p></div><span className="ai-chip"><Sparkles size={13}/> {result ? result.mode.toUpperCase() : "DRAFT"}</span></div>
-      {result ? <div className="copy-results"><div className="copy-primary"><small>PRIMARY TEXT</small><p>{result.primaryText}</p><button className="text-button" onClick={()=>navigator.clipboard?.writeText(result.primaryText)}>Copy text</button></div><div className="copy-two"><div className="copy-box"><small>HEADLINE</small><strong>{result.headline}</strong></div><div className="copy-box"><small>CALL TO ACTION</small><strong>{result.cta}</strong></div></div>{result.variations.map((v,i)=><div className="variation-card" key={i}><small>VARIATION {i+1}</small><p>{v}</p><button className="text-button" onClick={()=>navigator.clipboard?.writeText(v)}>Copy variation</button></div>)}</div> : <div className="empty-results"><div className="empty-illustration"><FileText size={29}/></div><h3>Words that move people</h3><p>Enter your brief to generate primary text, headlines, calls to action and alternative messaging.</p></div>}
-    </section></div><WorkflowNotes name="AI Copywriter" />
-  </>;
+function usePhoto(assetId, accessKey, onNotice) {
+  const [photo, setPhoto] = useState(null);
+  useEffect(() => {
+    if (!assetId) { setPhoto(null); return undefined; }
+    let url;
+    let cancelled = false;
+    fetchImageUrl(assetId, accessKey).then(objectUrl => { url = objectUrl; return loadImage(objectUrl); })
+      .then(image => { if (!cancelled) setPhoto(image); })
+      .catch(error => { if (!cancelled) onNotice(error.message); });
+    return () => { cancelled = true; if (url) URL.revokeObjectURL(url); };
+  }, [assetId, accessKey]);
+  return photo;
 }
 
-function Field({label,children}) { return <label className="field"><span>{label}</span>{children}</label>; }
-function QuickAction({icon:Icon,title,text,onClick}) { return <button className="quick-action" onClick={onClick}><span className="quick-icon"><Icon size={18}/></span><span><strong>{title}</strong><small>{text}</small></span><ArrowUpRight size={16}/></button>; }
-function EmptyState({title,text,action,onClick}) { return <div className="empty-state"><div className="empty-illustration"><Target size={26}/></div><h3>{title}</h3><p>{text}</p><button className="button secondary" onClick={onClick}>{action}</button></div>; }
-function Modal({title,onClose,children}) { return <div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget)onClose();}}><div className="modal"><div className="modal-heading"><h2>{title}</h2><button className="icon-button" onClick={onClose}><X size={18}/></button></div>{children}</div></div>; }
-function MoreDots() { return <span className="more-dots">···</span>; }
+function ImageEditor({ content, brief, config, accessKey, disabled, onSave, onGenerate, onNotice }) {
+  const defaultFormat = ["TikTok", "YouTube Shorts"].includes(brief.platform) ? "story" : brief.platform === "Instagram" ? "portrait" : "square";
+  const [format, setFormat] = useState(defaultFormat);
+  const [color, setColor] = useState("#4931be");
+  const [headline, setHeadline] = useState(content.imageHeadline);
+  const [cta, setCta] = useState(content.cta);
+  const [prompt, setPrompt] = useState(content.imagePrompt);
+  const photo = usePhoto(content.imageAssetId, accessKey, onNotice);
+  const canvas = useRef(null);
+  useEffect(() => { drawPost(canvas.current, { format, photo, color, brand: brief.brand, headline, cta }); }, [format, photo, color, headline, cta, brief.brand]);
+  const changed = headline !== content.imageHeadline || prompt !== content.imagePrompt;
+  const saveText = () => onSave({ imageHeadline: headline, imagePrompt: prompt });
+  async function generate() {
+    if (changed && !(await saveText())) return;
+    onGenerate(FORMATS[format].aspectRatio);
+  }
+  return <div className="generator-layout">
+    <section className="panel tool-panel form-stack">
+      <Field label="Size"><select value={format} onChange={e => setFormat(e.target.value)}>{Object.entries(FORMATS).map(([value, item]) => <option key={value} value={value}>{item.label}</option>)}</select></Field>
+      <Field label="Headline on the image"><input value={headline} maxLength={90} onChange={e => setHeadline(e.target.value)} /></Field>
+      <Field label="Button text"><input value={cta} maxLength={40} onChange={e => setCta(e.target.value)} /></Field>
+      {!photo && <Field label="Brand colour"><input type="color" value={color} onChange={e => setColor(e.target.value)} /></Field>}
+      <Field label="Picture description for the AI"><textarea rows="5" value={prompt} maxLength={2000} onChange={e => setPrompt(e.target.value)} /></Field>
+      {config.imagesEnabled
+        ? <button className="button primary" disabled={disabled || !prompt.trim() || !headline.trim()} onClick={generate}><Sparkles size={15} /> {photo ? "Create a new AI picture" : "Create AI picture"}</button>
+        : <p className="helper-note">AI pictures are off, so the studio designs the graphic with your brand colour. To turn them on, add GEMINI_IMAGE_MODEL in Render. Gemini charges for each picture.</p>}
+      <div className="action-row">
+        <button className="button secondary" disabled={disabled || !changed || !headline.trim() || !prompt.trim()} onClick={saveText}><Save size={15} /> Save text</button>
+        <button className="button secondary" onClick={() => canvas.current.toBlob(blob => blob && download(`${slug(brief.brand)}-${format}.png`, blob), "image/png")}><Download size={15} /> Download PNG</button>
+      </div>
+      {content.imageModel && <small className="muted">Picture made with {content.imageModel}. Check it before posting.</small>}
+    </section>
+    <div className="media-preview"><canvas ref={canvas} aria-label="Image preview" /></div>
+  </div>;
+}
+
+function VideoEditor({ content, brief, idea, accessKey, disabled, onSave, onNotice }) {
+  const [scenes, setScenes] = useState(content.scenes);
+  const [index, setIndex] = useState(0);
+  const [captions, setCaptions] = useState(true);
+  const [color, setColor] = useState("#4931be");
+  const [rendering, setRendering] = useState(false);
+  const [video, setVideo] = useState(null);
+  const photo = usePhoto(content.imageAssetId, accessKey, onNotice);
+  const canvas = useRef(null);
+  const total = scenes.reduce((sum, scene) => sum + (Number(scene.seconds) || 0), 0);
+  const valid = scenes.length > 0 && scenes.every(scene => scene.title.trim() && scene.voiceover.trim() && Number.isInteger(scene.seconds) && scene.seconds >= 1 && scene.seconds <= 15);
+  const changed = JSON.stringify(scenes) !== JSON.stringify(content.scenes);
+  const options = { photo, color, brand: brief.brand, captions };
+
+  useEffect(() => { if (scenes[index]) previewScene(canvas.current, scenes, index, options); }, [scenes, index, photo, color, captions]);
+  useEffect(() => () => { if (video) URL.revokeObjectURL(video.url); }, [video]);
+  useEffect(() => { setVideo(null); }, [scenes, photo, color, captions]);
+
+  const update = (i, field, value) => setScenes(current => current.map((scene, n) => n === i ? { ...scene, [field]: value } : scene));
+  async function render() {
+    setRendering(true);
+    onNotice("");
+    try { const blob = await renderVideo(scenes, options); setVideo({ blob, url: URL.createObjectURL(blob) }); }
+    catch (error) { onNotice(error.message); }
+    finally { setRendering(false); }
+  }
+  const script = [`${brief.brand}: ${idea.title}`, `Hook: ${idea.hook}`, ...scenes.map((scene, i) => `${i + 1}. ${scene.title} (${scene.seconds}s)\nShot: ${scene.visual}\nOn screen: ${scene.onScreenText}\nVoiceover: ${scene.voiceover}`)].join("\n\n");
+
+  return <div className="generator-layout">
+    <section className="panel tool-panel form-stack">
+      <div className="panel-heading"><div><h3>Video script</h3><p>{scenes.length} scenes · {total} seconds</p></div></div>
+      {scenes.map((scene, i) => <div className={`scene-editor ${i === index ? "current" : ""}`} key={i} onFocus={() => setIndex(i)}>
+        <div className="scene-top"><input aria-label="Scene title" value={scene.title} maxLength={100} onChange={e => update(i, "title", e.target.value)} />
+          <input aria-label="Seconds" type="number" min="1" max="15" value={scene.seconds} onChange={e => update(i, "seconds", Number(e.target.value))} /><span>sec</span>
+          <button className="icon-button" aria-label="Remove scene" disabled={scenes.length < 2} onClick={() => { setScenes(scenes.filter((_, n) => n !== i)); setIndex(0); }}><Trash2 size={14} /></button></div>
+        <label><small>On-screen text</small><input value={scene.onScreenText} maxLength={80} onChange={e => update(i, "onScreenText", e.target.value)} /></label>
+        <label><small>Voiceover</small><textarea rows="2" value={scene.voiceover} maxLength={600} onChange={e => update(i, "voiceover", e.target.value)} /></label>
+        <label><small>Shot (what the camera shows)</small><textarea rows="2" value={scene.visual} maxLength={600} onChange={e => update(i, "visual", e.target.value)} /></label>
+      </div>)}
+      {scenes.length < 8 && <button className="button secondary" onClick={() => setScenes([...scenes, { title: "New scene", seconds: 3, visual: "", voiceover: "", onScreenText: "" }])}><Plus size={14} /> Add scene</button>}
+      <label className="review-control"><input type="checkbox" checked={captions} onChange={e => setCaptions(e.target.checked)} />Show voiceover as captions</label>
+      {!photo && <Field label="Background colour"><input type="color" value={color} onChange={e => setColor(e.target.value)} /></Field>}
+      <div className="action-row">
+        <button className="button secondary" disabled={disabled || !changed || !valid} onClick={() => onSave({ scenes })}><Save size={15} /> Save script</button>
+        <button className="button secondary" onClick={() => download(`${slug(brief.brand)}-video-script.txt`, script)}><Download size={15} /> Script</button>
+      </div>
+      <button className="button primary" disabled={disabled || rendering || !valid} onClick={render}>{rendering ? <><span className="spinner" /> Recording {total}s video…</> : <><Video size={15} /> Make the video</>}</button>
+      {video && <button className="button secondary" onClick={() => download(`${slug(brief.brand)}-video.webm`, video.blob)}><Download size={15} /> Download video (WebM)</button>}
+      <small className="muted">{photo ? "The video uses your AI picture as its background." : "Create an AI picture on the Image tab to use it as the video background."} The video is silent: record the voiceover over it, or use the script to film.</small>
+    </section>
+    <div className="media-preview video-preview">
+      <canvas ref={canvas} aria-label="Video frame preview" hidden={Boolean(video)} />
+      {video && <video controls playsInline autoPlay muted src={video.url} />}
+      <div className="scene-dots">{scenes.map((scene, i) => <button key={i} className={i === index ? "active" : ""} aria-label={`Preview scene ${i + 1}`} onClick={() => setIndex(i)}>{i + 1}</button>)}</div>
+    </div>
+  </div>;
+}
+
+function Field({ label, children }) { return <label className="field"><span>{label}</span>{children}</label>; }
 
 export default App;
